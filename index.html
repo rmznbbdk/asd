@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<title>Agar.io Mini</title>
+<style>
+body{margin:0;overflow:hidden;background:#111;touch-action:none;}
+canvas{display:block;}
+
+/* JOYSTICK */
+#joyBase{
+    position:fixed;
+    left:20px;
+    bottom:20px;
+    width:140px;
+    height:140px;
+    border-radius:50%;
+    background:rgba(255,255,255,0.08);
+}
+#joyStick{
+    position:absolute;
+    left:50%;
+    top:50%;
+    width:60px;
+    height:60px;
+    border-radius:50%;
+    background:rgba(255,255,255,0.4);
+    transform:translate(-50%,-50%);
+}
+#btnW{
+    position:fixed;
+    right:30px;
+    bottom:80px;
+    width:70px;
+    height:70px;
+    border-radius:50%;
+    background:rgba(255,165,0,0.8);
+    color:black;
+    font-size:20px;
+    font-weight:bold;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+}
+</style>
+</head>
+<body>
+
+<div id="joyBase"><div id="joyStick"></div></div>
+<div id="btnW">W</div>
+<canvas id="game"></canvas>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+canvas.width=innerWidth;
+canvas.height=innerHeight;
+
+const MAP_SIZE=6000;
+const foods=[],viruses=[],ejectedMass=[];
+let mouse={x:canvas.width/2,y:canvas.height/2};
+let rainbowHue=0;
+
+// FPS
+let lastTime=performance.now(),fps=0;
+
+document.addEventListener("mousemove",e=>{
+    mouse.x=e.clientX;
+    mouse.y=e.clientY;
+});
+document.addEventListener("keydown",e=>{
+    if(e.code==="Space") split();
+    if(e.key==="w") ejectMass();
+});
+
+// ---------- JOYSTICK ----------
+const joyBase=document.getElementById("joyBase");
+const joyStick=document.getElementById("joyStick");
+let joyActive=false;
+let joyCenter={x:0,y:0};
+
+joyBase.addEventListener("touchstart",e=>{
+    joyActive=true;
+    const r=joyBase.getBoundingClientRect();
+    joyCenter.x=r.left+r.width/2;
+    joyCenter.y=r.top+r.height/2;
+});
+
+document.addEventListener("touchmove",e=>{
+    if(!joyActive) return;
+    const t=e.touches[0];
+    let dx=t.clientX-joyCenter.x;
+    let dy=t.clientY-joyCenter.y;
+    let dist=Math.hypot(dx,dy);
+    let max=50;
+    if(dist>max){
+        dx*=max/dist;
+        dy*=max/dist;
+    }
+    joyStick.style.transform=`translate(${dx}px,${dy}px)`;
+    mouse.x=canvas.width/2+dx*4;
+    mouse.y=canvas.height/2+dy*4;
+});
+
+document.addEventListener("touchend",()=>{
+    joyActive=false;
+    joyStick.style.transform="translate(-50%,-50%)";
+});
+
+// W BUTTON
+document.getElementById("btnW").addEventListener("touchstart",()=>{
+    ejectMass();
+});
+
+// ---------- GAME ----------
+class Cell{
+    constructor(x,y,r){
+        this.x=x;this.y=y;this.r=r;
+        this.vx=0;this.vy=0;
+        this.mergeTimer=0;
+    }
+}
+
+let cells=[new Cell(MAP_SIZE/2,MAP_SIZE/2,30)];
+
+// ---------- SPAWN ----------
+function spawnFood(){
+    foods.push({
+        x:Math.random()*MAP_SIZE,
+        y:Math.random()*MAP_SIZE,
+        r:6,
+        hue:Math.random()*360
+    });
+}
+for(let i=0;i<3000;i++) spawnFood();
+
+// VIRUS
+for(let i=0;i<40;i++){
+    viruses.push({
+        x:Math.random()*MAP_SIZE,
+        y:Math.random()*MAP_SIZE,
+        r:30
+    });
+}
+
+// ---------- ACTIONS ----------
+function split(){
+    if(cells.length>=16) return;
+    let add=[];
+    cells.forEach(c=>{
+        if(c.r>22){
+            let nr=c.r/1.4;
+            c.r=nr;
+            let nc=new Cell(c.x,c.y,nr);
+            let a=Math.atan2(mouse.y-canvas.height/2,mouse.x-canvas.width/2);
+            nc.vx=Math.cos(a)*15;
+            nc.vy=Math.sin(a)*15;
+            nc.mergeTimer=200;
+            add.push(nc);
+        }
+    });
+    cells=cells.concat(add);
+}
+
+function ejectMass(){
+    cells.forEach(c=>{
+        if(c.r>18){
+            c.r-=1.5;
+            let a=Math.atan2(mouse.y-canvas.height/2,mouse.x-canvas.width/2);
+            ejectedMass.push({
+                x:c.x+Math.cos(a)*c.r,
+                y:c.y+Math.sin(a)*c.r,
+                vx:Math.cos(a)*12,
+                vy:Math.sin(a)*12,
+                r:5
+            });
+        }
+    });
+}
+
+// ---------- UPDATE ----------
+function update(){
+    const now=performance.now();
+    fps=Math.round(1000/(now-lastTime));
+    lastTime=now;
+
+    let camX=0,camY=0;
+
+    cells.forEach(c=>{
+        let dx=mouse.x-canvas.width/2;
+        let dy=mouse.y-canvas.height/2;
+        let len=Math.hypot(dx,dy)||1;
+
+        c.x+=dx/len*(60/c.r);
+        c.y+=dy/len*(60/c.r);
+
+        c.x+=c.vx; c.y+=c.vy;
+        c.vx*=0.9; c.vy*=0.9;
+
+        c.x=Math.max(c.r,Math.min(MAP_SIZE-c.r,c.x));
+        c.y=Math.max(c.r,Math.min(MAP_SIZE-c.r,c.y));
+
+        if(c.mergeTimer>0) c.mergeTimer--;
+
+        camX+=c.x; camY+=c.y;
+    });
+
+    camX/=cells.length;
+    camY/=cells.length;
+
+    // Zoom
+    let totalMass=cells.reduce((s,c)=>s+c.r,0);
+    let zoom=Math.max(0.4,Math.min(1.2,100/totalMass));
+
+    // Parçaları yakınlaştır
+    for(let i=0;i<cells.length;i++){
+        for(let j=i+1;j<cells.length;j++){
+            let a=cells[i],b=cells[j];
+            let dx=b.x-a.x, dy=b.y-a.y;
+            a.x+=dx*0.002; a.y+=dy*0.002;
+            b.x-=dx*0.002; b.y-=dy*0.002;
+        }
+    }
+
+    // Ejected Mass
+    ejectedMass.forEach((m,i)=>{
+        m.x+=m.vx; m.y+=m.vy;
+        m.vx*=0.98; m.vy*=0.98;
+
+        viruses.forEach((v,vi)=>{
+            if(Math.hypot(m.x-v.x,m.y-v.y)<v.r){
+                v.r+=2;
+                ejectedMass.splice(i,1);
+                if(v.r>45){
+                    for(let k=0;k<4;k++){
+                        viruses.push({
+                            x:v.x+Math.random()*80-40,
+                            y:v.y+Math.random()*80-40,
+                            r:30
+                        });
+                    }
+                    viruses.splice(vi,1);
+                }
+            }
+        });
+    });
+
+    // Food
+    foods.forEach((f,fi)=>{
+        cells.forEach(c=>{
+            if(Math.hypot(c.x-f.x,c.y-f.y)<c.r){
+                c.r+=0.3;
+                foods.splice(fi,1);
+                spawnFood();
+            }
+        });
+    });
+
+    // Virus hit player
+    viruses.forEach(v=>{
+        cells.forEach(c=>{
+            if(Math.hypot(c.x-v.x,c.y-v.y)<c.r && c.r>45){
+                for(let i=0;i<5;i++){
+                    let nc=new Cell(c.x,c.y,c.r/3);
+                    nc.vx=Math.random()*12-6;
+                    nc.vy=Math.random()*12-6;
+                    nc.mergeTimer=400;
+                    cells.push(nc);
+                }
+                c.r/=2;
+            }
+        });
+    });
+
+    // Merge
+    for(let i=0;i<cells.length;i++){
+        for(let j=i+1;j<cells.length;j++){
+            let a=cells[i],b=cells[j];
+            if(Math.hypot(a.x-b.x,a.y-b.y)<Math.max(a.r,b.r)*0.8 && a.mergeTimer<=0 && b.mergeTimer<=0){
+                a.r=Math.sqrt(a.r*a.r+b.r*b.r);
+                cells.splice(j,1);
+            }
+        }
+    }
+
+    draw(camX,camY,zoom);
+    requestAnimationFrame(update);
+}
+
+// ---------- DRAW ----------
+function draw(cx,cy,zoom){
+    ctx.setTransform(zoom,0,0,zoom,canvas.width/2-cx*zoom,canvas.height/2-cy*zoom);
+    ctx.clearRect(cx-canvas.width,cy-canvas.height,canvas.width*2,canvas.height*2);
+
+    // GRID
+    ctx.strokeStyle="#222";
+    for(let i=0;i<MAP_SIZE;i+=120){
+        ctx.beginPath();
+        ctx.moveTo(i,0); ctx.lineTo(i,MAP_SIZE); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0,i); ctx.lineTo(MAP_SIZE,i); ctx.stroke();
+    }
+
+    // FOOD
+    foods.forEach(f=>{
+        f.hue=(f.hue+1)%360;
+        ctx.beginPath();
+        ctx.fillStyle=`hsl(${f.hue},100%,50%)`;
+        ctx.arc(f.x,f.y,f.r,0,Math.PI*2);
+        ctx.fill();
+    });
+
+    // W MASS
+    ejectedMass.forEach(m=>{
+        ctx.beginPath();
+        ctx.fillStyle="orange";
+        ctx.arc(m.x,m.y,m.r,0,Math.PI*2);
+        ctx.fill();
+    });
+
+    // VIRUS
+    viruses.forEach(v=>{
+        ctx.beginPath();
+        ctx.fillStyle="rgba(0,255,0,0.4)";
+        ctx.arc(v.x,v.y,v.r,0,Math.PI*2);
+        ctx.fill();
+    });
+
+    // PLAYER
+    cells.forEach((c,i)=>{
+        rainbowHue=(rainbowHue+1)%360;
+        ctx.beginPath();
+        ctx.fillStyle=`hsla(${(rainbowHue+i*40)%360},100%,50%,0.7)`;
+        ctx.arc(c.x,c.y,c.r,0,Math.PI*2);
+        ctx.fill();
+    });
+
+    ctx.setTransform(1,0,0,1,0,0);
+
+    // HUD
+    ctx.fillStyle="white";
+    ctx.fillText("FPS: "+fps,10,20);
+    ctx.fillText("Skor: "+(cells.reduce((s,c)=>s+c.r,0)|0),10,40);
+}
+
+update();
+</script>
+</body>
+</html>
